@@ -15,7 +15,7 @@ import androidx.core.content.edit
 
 enum class HomeSort { Title, RecentlyPlayed, Compatibility }
 
-enum class LibraryLayout { Grid, List, Shelf }
+enum class LibraryLayout { Dashboard, Grid, List, Shelf }
 
 data class HomeUiState(
     val allGames: List<GameInfo> = emptyList(),
@@ -23,10 +23,9 @@ data class HomeUiState(
     val recentGames: List<GameInfo> = emptyList(),
     val query: String = "",
     val sort: HomeSort = HomeSort.Title,
-    val layout: LibraryLayout = LibraryLayout.Grid,
+    val layout: LibraryLayout = LibraryLayout.Dashboard,
     /** Category the LIST layout is filtered to, or null for everything. Only List uses it —
-     *  Grid and Shelf show categories as their own sections instead, the way Recently Played
-     *  works, so filtering the whole library there would hide the sections it is made of. */
+     *  Dashboard, Grid and Shelf show categories as their own sections instead. */
     val categoryFilter: String? = null,
     val scanning: Boolean = false,
     val error: String? = null,
@@ -52,9 +51,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val cached = repository.loadCached()
             val layout = runCatching {
                 LibraryLayout.valueOf(
-                    MainActivityRuntime.prefs.getString(LayoutPreference, LibraryLayout.Grid.name) ?: LibraryLayout.Grid.name,
+                    MainActivityRuntime.prefs.getString(LayoutPreference, LibraryLayout.Dashboard.name) ?: LibraryLayout.Dashboard.name,
                 )
-            }.getOrDefault(LibraryLayout.Grid)
+            }.getOrDefault(LibraryLayout.Dashboard)
             val sort = runCatching {
                 HomeSort.valueOf(MainActivityRuntime.prefs.getString(SortPreference, HomeSort.Title.name) ?: HomeSort.Title.name)
             }.getOrDefault(HomeSort.Title)

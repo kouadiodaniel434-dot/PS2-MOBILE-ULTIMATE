@@ -24,6 +24,7 @@ object RemotePlayPrefs {
     private const val KEY_TOUCH = "touchControls"
     private const val KEY_STATS = "streamStats"
     private const val KEY_QOS = "wifiQos"
+    private const val KEY_HOST_PLAYER_COUNT = "hostPlayerCount"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -31,15 +32,19 @@ object RemotePlayPrefs {
     fun touchControls(context: Context) = RevealMode.of(prefs(context).getString(KEY_TOUCH, null))
     fun streamStats(context: Context) = prefs(context).getBoolean(KEY_STATS, false)
     fun wifiQos(context: Context) = prefs(context).getBoolean(KEY_QOS, false)
+    fun hostPlayerCount(context: Context) = prefs(context).getInt(KEY_HOST_PLAYER_COUNT, 2).coerceIn(2, 4)
 
     fun setExitButton(context: Context, mode: RevealMode) = prefs(context).edit().putString(KEY_EXIT, mode.key).apply()
     fun setTouchControls(context: Context, mode: RevealMode) = prefs(context).edit().putString(KEY_TOUCH, mode.key).apply()
     fun setStreamStats(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_STATS, on).apply()
     fun setWifiQos(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_QOS, on).apply()
+    fun setHostPlayerCount(context: Context, count: Int) {
+        if (count in 2..4) prefs(context).edit().putInt(KEY_HOST_PLAYER_COUNT, count).apply()
+    }
 }
 
 /**
- * Player 2's pad as the on-screen controls (com.armsx2.ui.touch.RemotePlayTouchControls) hold it.
+ * The remote player's pad as the on-screen controls (com.armsx2.ui.touch.RemotePlayTouchControls) hold it.
  * Input arrives as it would for a game on this device: Android keycodes for buttons, and pairs of
  * half-axis codes carrying 0..32767 for each stick. Main thread, like the controls' touch handlers.
  */

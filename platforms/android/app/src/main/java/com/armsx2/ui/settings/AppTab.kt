@@ -49,7 +49,6 @@ import com.armsx2.runtime.MainActivityRuntime
 import com.armsx2.ui.theme.BootLogoPreferences
 import com.armsx2.ui.theme.ThemeMode
 import com.armsx2.ui.theme.ThemePreferences
-import com.armsx2.ui.theme.LauncherOrientationPreferences
 import com.armsx2.ui.theme.ToolbarPositionPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -819,26 +818,6 @@ fun AppTab() {
                 selectedIndex = if (ToolbarPositionPreferences.atBottom.value) 1 else 0,
                 onChange = { ToolbarPositionPreferences.set(it == 1) },
             )
-        }
-
-        if (libraryMode) {
-            // Launcher/library rotation — independent of the per-game renderer rotation (Renderer tab).
-            SegmentedRow(
-                label = str("app.launcherRotation"),
-                options = listOf(
-                    str("app.launcherRotation.device"),
-                    str("app.launcherRotation.landscape"),
-                    str("app.launcherRotation.portrait"),
-                    str("app.launcherRotation.auto"),
-                ),
-                selectedIndex = LauncherOrientationPreferences.mode.value.coerceIn(0, 3),
-                description = str("app.launcherRotation.desc"),
-                onChange = {
-                    LauncherOrientationPreferences.set(it)
-                    MainActivityRuntime.instance?.applyEmulationOrientation()  // live-apply (no game running)
-                },
-            )
-
         }
 
         run {

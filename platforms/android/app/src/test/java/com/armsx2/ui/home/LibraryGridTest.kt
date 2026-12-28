@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.armsx2.ui.home.LibraryItem.CategoryFilter
+import com.armsx2.ui.home.LibraryItem.Dashboard
 import com.armsx2.ui.home.LibraryItem.Divider
 import com.armsx2.ui.home.LibraryItem.Recents
 import com.armsx2.ui.home.LibraryItem.Search
@@ -54,6 +55,20 @@ class LibraryGridTest {
         }
     }
 
+    @Test fun dashboardRailFollowsRecentlyPlayedWithoutCategorySections() {
+        assertEquals(
+            listOf(Toolbar, Recents, Divider, Dashboard),
+            grid(LibraryLayout.Dashboard, categories = listOf(favorites, racing)).aboveGames,
+        )
+        assertEquals(
+            listOf(Toolbar, Search),
+            grid(LibraryLayout.Dashboard, query = "gran").aboveGames,
+        )
+        val dashboard = grid(LibraryLayout.Dashboard, categories = listOf(favorites, racing))
+        assertEquals(3, dashboard.itemOfGame(0))
+        assertEquals(3, dashboard.itemOfGame(6))
+    }
+
     @Test fun listViewShowsOneCategoryFilterInstead() {
         val categories = listOf(favorites, racing)
         assertEquals(listOf(Toolbar, CategoryFilter, Recents, Divider), grid(LibraryLayout.List, categories = categories).aboveGames)
@@ -93,7 +108,8 @@ class LibraryGridTest {
             for (recents in listOf(false, true)) for (categories in listOf(emptyList(), listOf(favorites, racing))) {
                 val grid = grid(layout, atBottom, query, recents && query.isBlank(), categories)
                 val case = "$layout, toolbar at bottom $atBottom, search '$query', ${grid.aboveGames}"
-                assertEquals(case, grid.aboveGames.size, grid.itemOfGame(0))
+                val expected = grid.aboveGames.indexOf(Dashboard).takeIf { it >= 0 } ?: grid.aboveGames.size
+                assertEquals(case, expected, grid.itemOfGame(0))
             }
         }
     }

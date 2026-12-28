@@ -8,29 +8,38 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 /**
- * Remote play: the host's running game streamed to a friend's device, where the friend plays as
- * player 2. Only the host emulates; the viewer shows video, plays audio and sends its pad.
+ * Remote play: the host's running game streamed to a friend's device, where the friend plays in
+ * the player slot the host assigned. Only the host emulates; the viewer sends its pad. A LAN phone
+ * joins as a controller-only peer, while the TV role receives the game video and audio.
  *
  * Wire format, shared by [RemotePlayHost] and [RemotePlayViewerActivity]:
  *  - Signaling, two ways. On the same Wi-Fi: newline-delimited JSON over TCP on [PORT],
  *    advertised over DNS-SD as [SERVICE_TYPE] so a viewer finds the host without typing anything.
+ *    A fresh nonce challenge authenticates the six-digit local code before the offer is sent.
  *    Online: the same offer and answer as connection codes ([encodeCode]) that the players send
- *    each other over any chat, so no server is involved. Messages: hello (viewer, Wi-Fi only),
- *    offer (host), answer (viewer), bye. Offers and answers carry every ICE candidate (no
- *    trickle), since a pasted code is a single message.
- *  - Video: a WebRTC video track, host to viewer.
- *  - Audio and player 2's pad: WebRTC data channels, unordered and never retransmitted, so a lost
+ *    each other over any chat, so no server is involved. Messages: hello (viewer, Wi-Fi only,
+ *    including role), offer (host), answer (viewer), bye. Offers and answers carry every ICE
+ *    candidate (no trickle), since a pasted code is a single message.
+ *  - Video: a WebRTC video track, host to TV and legacy viewers. A LAN controller-only phone does
+ *    not negotiate a video track or start host capture.
+ *  - Audio and the assigned remote pad: WebRTC data channels, unordered and never retransmitted, so a lost
  *    packet is skipped rather than delaying everything behind it. The game's audio does not go
  *    through WebRTC's audio stack, which is built around the microphone. Online it is Opus when
  *    the viewer's answer says it plays it ("audio": "opus"), each packet carrying the one before
  *    as well ([encodeOpus]); on the same Wi-Fi, or with no Opus encoder on the host, plain 16-bit
  *    samples ([encodeAudio]). Once a second the audio channel also carries the host's side of the
- *    stream stats ([HostStats]), and every 200 ms player 2's rumble ([encodeRumble]).
+ *    stream stats ([HostStats]), and every 200 ms the assigned player's status ([encodeRumble]).
  */
 internal object RemotePlayProtocol {
     const val VERSION = 1
@@ -69,6 +78,7 @@ internal object RemotePlayProtocol {
 
     // The most one 20 ms Opus packet can hold: a frame's 1,275 bytes and its table of contents.
     private const val MAX_OPUS_FRAME = 1_276
+    private const val LOCAL_PIN_KDF_ITERATIONS = 50_000
 
     private const val PACKET_PAD: Byte = 1
     private const val PACKET_AUDIO: Byte = 2
@@ -87,7 +97,7 @@ internal object RemotePlayProtocol {
     private const val PAD_PACKET_SIZE = 16
     const val AUDIO_HEADER_SIZE = 8
 
-    // Player 2's buttons, one bit each, in the order of PAD_KEYCODES. L2 and R2 travel as analog
+    // Pad buttons, one bit each, in the order of PAD_KEYCODES. L2 and R2 travel as analog
     // bytes in PadState instead.
     const val PAD_UP = 1 shl 0
     const val PAD_RIGHT = 1 shl 1
@@ -123,7 +133,7 @@ internal object RemotePlayProtocol {
     )
 
     /**
-     * Player 2's whole pad. Sent whole on every change and as a heartbeat, so a lost packet is
+     * The remote player's whole pad. Sent whole on every change and as a heartbeat, so a lost packet is
      * corrected by the next one. Sticks are 0..255 with 128 at rest, the DualShock's own range.
      */
     data class PadState(
@@ -135,6 +145,61 @@ internal object RemotePlayProtocol {
         val l2: Int = 0,
         val r2: Int = 0,
     )
+
+    /** The engine's unified pad slots for the three remote-player positions. */
+    fun portForPlayerNumber(playerNumber: Int): Int? = when (playerNumber) {
+        2 -> 1
+        3 -> 2
+        4 -> 3
+        else -> null
+    }
+
+    fun isPlayerNumberEnabled(playerNumber: Int, playerCount: Int, multitapEnabled: Boolean): Boolean =
+        playerNumber in 2..4 &&
+            playerCount in 2..4 &&
+            playerNumber <= playerCount &&
+            (playerNumber == 2 || multitapEnabled)
+
+    fun isControllerOnlyRole(role: String, controllerOnlyRequested: Boolean): Boolean =
+        role == "controller" && controllerOnlyRequested
+
+    fun normalizeLocalPin(pin: String): String? = pin.takeIf { it.length == 6 && it.all { digit -> digit in '0'..'9' } }
+
+    fun newLocalPinChallenge(): String {
+        val nonce = ByteArray(32)
+        SecureRandom().nextBytes(nonce)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(nonce)
+    }
+
+    fun localPinProof(pin: String, challenge: String): String? {
+        if (normalizeLocalPin(pin) == null) return null
+        if (challenge.length != 43) return null
+        val nonce = runCatching { Base64.getUrlDecoder().decode(challenge) }.getOrNull()
+            ?.takeIf { it.size == 32 } ?: return null
+        val password = pin.toCharArray()
+        val keySpec = PBEKeySpec(password, nonce, LOCAL_PIN_KDF_ITERATIONS, 256)
+        password.fill('\u0000')
+        val key = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(keySpec).encoded
+        } finally {
+            keySpec.clearPassword()
+        }
+        return try {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(key, "HmacSHA256"))
+            Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(nonce))
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    fun verifyLocalPinProof(pin: String, challenge: String, proof: String): Boolean {
+        if (proof.length != 43) return false
+        val expected = localPinProof(pin, challenge) ?: return false
+        val actual = runCatching { Base64.getUrlDecoder().decode(proof) }.getOrNull() ?: return false
+        val expectedBytes = Base64.getUrlDecoder().decode(expected)
+        return MessageDigest.isEqual(expectedBytes, actual)
+    }
 
     fun encodePad(seq: Int, pad: PadState): ByteBuffer {
         val out = ByteBuffer.allocate(PAD_PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
@@ -211,20 +276,27 @@ internal object RemotePlayProtocol {
         return OpusPacket(seq, frame, previous)
     }
 
-    /** Player 2's motors, 0..255 each, as the game drives them on the host, and whether the host paused. */
-    data class Rumble(val seq: Int, val large: Int, val small: Int, val paused: Boolean)
+    /** The assigned player's motors, 0..255 each, and whether the host paused. */
+    data class Rumble(
+        val seq: Int,
+        val large: Int,
+        val small: Int,
+        val paused: Boolean,
+        val playerNumber: Int = 2,
+    )
 
     private const val FLAG_PAUSED = 1
 
     /**
-     * Player 2's rumble, and the game's state with it: type, the large and small motor (0..255),
-     * flags (1: the host paused the game), sequence number. Sent on every change and every 200 ms
-     * besides, so a lost packet is corrected by the next.
+     * Rumble and the game's state with it: type, large and small motor (0..255), flags (1: the
+     * host paused the game), sequence number, and the assigned player. Older peers can ignore the
+     * trailing player byte; newer peers default it to player 2 when receiving an older packet.
      */
-    fun encodeRumble(seq: Int, large: Int, small: Int, paused: Boolean): ByteBuffer {
-        val out = ByteBuffer.allocate(RUMBLE_PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+    fun encodeRumble(seq: Int, large: Int, small: Int, paused: Boolean, playerNumber: Int = 2): ByteBuffer {
+        val out = ByteBuffer.allocate(RUMBLE_PACKET_SIZE + 1).order(ByteOrder.LITTLE_ENDIAN)
         out.put(PACKET_RUMBLE).put(large.toByte()).put(small.toByte()).put(if (paused) FLAG_PAUSED.toByte() else ZERO)
         out.putInt(seq)
+        out.put(playerNumber.toByte())
         out.flip()
         return out
     }
@@ -235,7 +307,9 @@ internal object RemotePlayProtocol {
         val large = buf.get().toInt() and 0xff
         val small = buf.get().toInt() and 0xff
         val flags = buf.get().toInt() and 0xff
-        return Rumble(buf.int, large, small, flags and FLAG_PAUSED != 0)
+        val seq = buf.int
+        val playerNumber = if (buf.hasRemaining()) buf.get().toInt().and(0xff).takeIf { it in 2..4 } ?: 2 else 2
+        return Rumble(seq, large, small, flags and FLAG_PAUSED != 0, playerNumber)
     }
 
     /**

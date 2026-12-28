@@ -87,7 +87,12 @@ internal fun Ps2BannerNotices() {
     LaunchedEffect(rp) {
         val n = rp ?: return@LaunchedEffect
         com.armsx2.remoteplay.RemotePlayHost.clearNotice(n)
-        Ps2Notices.show(I18n.get(if (n.joined) "remoteplay.notice.joined" else "remoteplay.notice.left").format(n.name))
+        val message = if (n.joined) {
+            I18n.get("remoteplay.notice.joined.assigned").format(n.name, n.playerNumber)
+        } else {
+            I18n.get("remoteplay.notice.left").format(n.name)
+        }
+        Ps2Notices.show(message)
     }
 }
 

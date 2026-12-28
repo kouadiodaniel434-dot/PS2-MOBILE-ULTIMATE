@@ -10,9 +10,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Remote play's view of the emulator: player 2's pad, rumble and the paused state. Pad input goes
- * to PCSX2's pad through the same entry points local co-op uses ([NativeApp.setPadButtonForPort],
- * port 1).
+ * Remote play's view of the emulator: the assigned remote pad, player 2 rumble and paused state.
+ * Pad input goes to PCSX2 through the same entry points local co-op uses
+ * ([NativeApp.setPadButtonForPort], unified pad slots 1–3 for players 2–4).
  */
 internal object RemotePlayCore {
     // The direction keys applyPadButton (cpp/native-lib.cpp) takes for each stick, with their

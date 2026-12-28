@@ -349,17 +349,27 @@ fun PadTab(@Suppress("UNUSED_PARAMETER") state: MutableState<Settings>) {
                 com.armsx2.input.PadRouter.setAllToPlayer1(it)
                 refreshToken.intValue++
             }
-            val pads = remember(refreshToken.intValue) { com.armsx2.input.PadRouter.connectedPads() }
+            val remoteSlotRevision = com.armsx2.input.PadRouter.remoteSlotRevision.intValue
+            val pads = remember(refreshToken.intValue, remoteSlotRevision) {
+                com.armsx2.input.PadRouter.connectedPads()
+            }
             if (pads.isNotEmpty()) {
                 if (!allToPlayer1) HelpText(str("pad.assign.help"))
                 HelpText(str("pad.assign.rumbleHelp"))
+                if ((0 until com.armsx2.input.PadRouter.MAX_PADS).any {
+                        com.armsx2.input.PadRouter.isRemoteSlotReserved(it)
+                    }
+                ) {
+                    HelpText(str("pad.assign.remoteReserved"))
+                }
                 // Only the slots Multitap actually arms. Offering player 3-8 with Multitap off
                 // would let the user pin a pad at an un-armed PS2 port, where its input goes
                 // nowhere at all -- the router ignores such a pin, so the picker must not show it.
                 val slotCount =
                     if (ControllerMappings.multitapEnabledScope(editSerial)) com.armsx2.input.PadRouter.MAX_PADS else 2
+                val assignableSlots = (0 until slotCount).filterNot(com.armsx2.input.PadRouter::isRemoteSlotReserved)
                 val slotLabels = listOf(str("pad.assign.auto")) +
-                    (0 until slotCount).map { str("pad.player${it + 1}") }
+                    assignableSlots.map { str("pad.player${it + 1}") }
                 CollapsibleSection(str("controls.rumbleAutoOptions"), initiallyExpanded = false) {
                 ToggleRow(
                     str("pad.rumbleFallback.label"),
@@ -382,12 +392,13 @@ fun PadTab(@Suppress("UNUSED_PARAMETER") state: MutableState<Settings>) {
                     if (!allToPlayer1) SegmentedRow(
                         label = pad.name,
                         options = slotLabels,
-                        selectedIndex = (pinnedPort?.plus(1) ?: 0).coerceIn(0, slotLabels.lastIndex),
+                        selectedIndex = pinnedPort?.let(assignableSlots::indexOf)
+                            ?.takeIf { it >= 0 }
+                            ?.plus(1)
+                            ?: 0,
                         onChange = { index ->
-                            com.armsx2.input.PadRouter.setPin(
-                                pad.descriptor,
-                                if (index == 0) null else index - 1,
-                            )
+                            val port = if (index == 0) null else assignableSlots.getOrNull(index - 1)
+                            if (index == 0 || port != null) com.armsx2.input.PadRouter.setPin(pad.descriptor, port)
                             refreshToken.intValue++
                         },
                     )

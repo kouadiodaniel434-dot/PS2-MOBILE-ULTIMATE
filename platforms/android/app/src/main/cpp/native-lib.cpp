@@ -1852,8 +1852,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_setPadButtonForPort(JNIEnv *env, jclass clazz,
                                                          jint p_port, jint p_key, jint p_range,
                                                          jboolean p_keyPressed) {
-    // Local co-op: route to PS2 controller port 0 (P1) or 1 (P2). SetControllerState
-    // ignores ports >= NUM_CONTROLLER_PORTS; a negative/unset port falls back to P1.
+    // Route to a unified PS2 pad slot (0..7; multitap slots require Multitap enabled).
+    // SetControllerState ignores ports >= NUM_CONTROLLER_PORTS; a negative/unset port falls back to P1.
     applyPadButton(p_port < 0 ? 0u : static_cast<u32>(p_port), p_key, p_range, p_keyPressed);
 }
 

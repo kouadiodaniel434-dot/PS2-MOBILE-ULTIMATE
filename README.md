@@ -8,12 +8,13 @@ et son cœur natif au lieu de remplacer l’émulation par une maquette.
 
 | Domaine | Statut | Détail |
 | --- | --- | --- |
-| Phase 1 — audit/fondations | EN COURS | Audit de l’app et du réseau commencé; base ARMSX2 intégrée. APK non compilé ici. |
+| Phase 1 — audit/fondations | EN COURS | Audit de l’app et du réseau commencé; base ARMSX2 intégrée. Le JDK 21 est installé, mais le build local ne résout pas AGP 9.2.1 car le proxy DNS bloque Google Maven. |
 | Émulation PS2 | EN COURS | Cœur ARM64 C++ existant; aucun test sur Galaxy A05 dans cet environnement. |
 | Contrôles | EN COURS | Contrôles tactiles, mappages, skins et entrées de manettes présents dans la base. |
 | PS2 MOBILE téléphone | EN COURS | Base réutilisée, identifiant `com.ps2mobile.app`; pas encore validée localement. |
-| PS2 MOBILE TV (`com.ps2mobile.tv`) | EN COURS | Module Android TV indépendant ajouté; découverte LAN, code numérique et réception WebRTC à compiler puis tester. |
-| Switch TV / multijoueur 4 joueurs | EN COURS | Le téléphone hôte reconnaît désormais le rôle `tv` pour démarrer automatiquement le flux sans activer P2. Multitap P2-P4 reste à étendre. |
+| Accueil et orientation | EN COURS | Un accueil paysage de type console avec jaquette sélectionnée, rangée horizontale et lancement réel est intégré à la bibliothèque; les vues Grille/Liste/Étagère restent disponibles. L’orientation de jeu par titre reste disponible. |
+| PS2 MOBILE TV (`com.ps2mobile.tv`) | EN COURS | Découverte LAN et réception WebRTC présentes; l’application demande la permission réseau local sur Android 17+. L’état « image affichée » attend la première frame rendue; le premier paquet audio reçu est indiqué séparément. La session peut être arrêtée depuis l’écran de réception et les connexions remplacées sont fermées. Le build CI antérieur du commit `9060ef4` a réussi, mais les changements locaux actuels restent non compilés et aucun essai sur téléviseur physique n’a été fait. |
+| Switch TV / multijoueur 4 joueurs | EN COURS | Le rôle `tv` demande l'approbation de l'hôte et reçoit le flux sans occuper de port manette; le téléphone qui rejoint en Wi-Fi négocie une session de commandes sans piste vidéo/audio et affiche sa manette tactile après attribution. L'hôte affiche un code Wi-Fi à six chiffres, vérifié par défi-réponse PBKDF2/HMAC, limite les erreurs par adresse, puis doit approuver l'appareil. L'hôte choisit 2/3/4 places puis assigne le téléphone à J2, J3 ou J4 (J3/J4 exigent Multitap). Une seule session distante reste prise en charge; l'affichage TV simultané et les connexions de plusieurs manettes restent à implémenter. |
 
 Le dépôt source examiné est [ARMSX2/ARMSX2](https://github.com/ARMSX2/ARMSX2), branche `master`,
 commit `6812270467`. Son code principal est sous GPL-3.0 (`COPYING.GPLv3`); les licences des
@@ -64,10 +65,12 @@ dépendances et ressources tierces restent incluses dans leurs répertoires resp
 - Le flux amont limite l’image à 1280×720; il utilise H.264 matériel quand disponible, avec VP8 en
   repli. Le débit Wi-Fi local est actuellement fixe à 10 Mbit/s; celui du mode en ligne varie de
   1 à 12 Mbit/s. La capacité de décodage et la qualité TV doivent être vérifiées sur chaque modèle.
-- La signalisation locale est du JSON sur TCP; l’hôte demande une approbation de la personne qui
-  rejoint, mais cela ne remplace pas une authentification cryptographique. La nouvelle association
-  locale devra ajouter des secrets de session à durée limitée. En ligne, STUN/UPnP est utilisé et
-  aucun relais TURN n’est intégré : certaines topologies réseau ne peuvent donc pas se connecter.
+- La signalisation locale est du JSON sur TCP. Chaque session Wi-Fi affiche un code aléatoire à six
+  chiffres; le client répond à un défi nonce par preuve PBKDF2/HMAC sans envoyer le code en clair.
+  Cinq erreurs par adresse déclenchent une pause d'une minute, et l'hôte doit encore approuver le
+  rôle et le port manette. Le code court reste limité en entropie : ne le partagez qu'avec les
+  appareils de confiance. En ligne, STUN/UPnP est utilisé et aucun relais TURN n’est intégré;
+  certaines topologies réseau ne peuvent donc pas se connecter.
 - Ce n’est pas encore le mode demandé : récepteur TV sans rôle de manette, hôte affichant P1, ni
   sessions avec trois téléphones supplémentaires ne sont établis par cette fonction. La
   dépendance WebRTC 1.3.10 est déjà dans le catalogue Gradle; aucune dépendance n’a été ajoutée.
@@ -78,7 +81,8 @@ dépendances et ressources tierces restent incluses dans leurs répertoires resp
   `com.ps2mobile.app`.
 - Télévision : module Android TV indépendant `:tv-app`, nom « PS2 MOBILE TV », package
   `com.ps2mobile.tv`. Il ne contient aucun cœur natif d’émulation. Il découvre les hôtes ARMSX2,
-  accepte les codes de lobby et reçoit la piste vidéo WebRTC avec l’audio PCM en canal de données.
+  demande le code local à six chiffres (avec saisie d’adresse IP en secours) ou accepte un code de
+  lobby, et reçoit la piste vidéo WebRTC avec l’audio PCM en canal de données.
 - Le code est actuellement dans un seul module Android `:app`; la séparation `phone-app`, `tv-app`
   et `shared` devra se faire sans casser le cœur JNI ni la réception WebRTC existante.
 

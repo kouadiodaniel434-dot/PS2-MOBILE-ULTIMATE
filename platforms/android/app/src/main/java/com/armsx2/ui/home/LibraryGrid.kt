@@ -9,6 +9,8 @@ import com.armsx2.GameInfo
 /** Something the library draws above its games, across the whole width. */
 internal sealed interface LibraryItem {
     data object Toolbar : LibraryItem
+    /** A console-style featured game and horizontal game rail. */
+    data object Dashboard : LibraryItem
     /** The search text, while there is one. */
     data object Search : LibraryItem
     /** List view's choice of one category. */
@@ -21,8 +23,8 @@ internal sealed interface LibraryItem {
 }
 
 /**
- * What the library's grid holds: the items [aboveGames], in the order they are drawn, then an item for each game, or in
- * Shelf view for each shelf of [perShelf] games.
+ * What the library's grid holds: the items [aboveGames], then an item for each game (or, in Dashboard, one item with a
+ * horizontal rail of games; in Shelf view, one item per shelf of [perShelf] games).
  *
  * [recents] and [games] say whether there are any to show, [hasCategories] whether the player has made any category.
  * [categories] gives those with games in them.
@@ -44,17 +46,22 @@ internal class LibraryGrid(
             add(LibraryItem.Toolbar)
             if (loaded && query.isNotEmpty()) add(LibraryItem.Search)
         }
-        // Sections stacked in a one-column list would only make a longer list, so List view narrows it instead.
+        // List narrows categories to a filter; Grid and Shelf show category sections.
         if (loaded && layout == LibraryLayout.List && hasCategories) add(LibraryItem.CategoryFilter)
         if (recents) add(LibraryItem.Recents)
-        // A search shows its matches, not the matches sorted into sections.
-        if (loaded && layout != LibraryLayout.List && query.isBlank()) addAll(categories())
         if (loaded && recents && games) add(LibraryItem.Divider)
+        if (loaded && layout == LibraryLayout.Dashboard && query.isBlank() && games) add(LibraryItem.Dashboard)
+        // A search shows its matches, not the matches sorted into sections. Dashboard covers are
+        // already represented by the horizontal rail.
+        if (loaded && layout != LibraryLayout.List && layout != LibraryLayout.Dashboard && query.isBlank()) addAll(categories())
     }
 
     /** The place in the grid of the item that holds the game at [index]. */
-    fun itemOfGame(index: Int): Int =
-        aboveGames.size + if (layout == LibraryLayout.Shelf) index / perShelf else index
+    fun itemOfGame(index: Int): Int {
+        val dashboard = aboveGames.indexOf(LibraryItem.Dashboard)
+        if (dashboard >= 0) return dashboard
+        return aboveGames.size + if (layout == LibraryLayout.Shelf) index / perShelf else index
+    }
 
     /** How many games Up and Down step over. [gridColumns] is the grid's own column count, 0 before it is first laid
      *  out; Shelf view is one column of shelves. */

@@ -2,6 +2,7 @@ package com.armsx2.input
 
 import android.view.InputDevice
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -29,6 +30,11 @@ object PadRouter {
     private val slots = IntArray(MAX_PADS) { -1 }
     @Volatile private var directUsbSlots = 0
     @Volatile private var pad2Enabled = false
+    @Volatile private var remoteSlotMask = 0
+    private val remoteSlotLock = Any()
+    private val remoteSlotTokens = LongArray(MAX_PADS)
+    private var nextRemoteSlotToken = 0L
+    val remoteSlotRevision = mutableIntStateOf(0)
 
     /** Master gate. OFF (default) => classic 2-slot co-op (3rd+ pad folds to P1). ON =>
      *  up to 8 distinct gamepads claim slots 0..7. Seeded at app start from
@@ -39,6 +45,38 @@ object PadRouter {
      *  inert until Multitap is turned on -- honouring it would route a pad at an un-armed
      *  PS2 port, where its input goes nowhere at all (the #394 failure shape). */
     private fun activeSlotCount(): Int = if (multitapEnabled) MAX_PADS else 2
+
+    fun isRemoteSlotReserved(port: Int): Boolean =
+        port in slots.indices && (remoteSlotMask and (1 shl port)) != 0
+
+    fun canReserveRemoteSlot(port: Int): Boolean {
+        if (port !in 0 until activeSlotCount() || isRemoteSlotReserved(port) || hasDirectUsbPad(port)) return false
+        if (syntheticPads.values.contains(port) || pinned.containsValue(port)) return false
+        val claimed = slots[port]
+        if (claimed >= 0 && runCatching { InputDevice.getDevice(claimed) }.getOrNull() != null) return false
+        if (claimed >= 0) slots[port] = -1
+        return true
+    }
+
+    fun reserveRemoteSlot(port: Int): Long? = synchronized(remoteSlotLock) {
+        if (!canReserveRemoteSlot(port)) return@synchronized null
+        val token = ++nextRemoteSlotToken
+        remoteSlotTokens[port] = token
+        remoteSlotMask = remoteSlotMask or (1 shl port)
+        remoteSlotRevision.intValue++
+        token
+    }
+
+    fun releaseRemoteSlot(port: Int, token: Long) {
+        if (port !in slots.indices) return
+        synchronized(remoteSlotLock) {
+            if (remoteSlotTokens[port] == token) {
+                remoteSlotTokens[port] = 0
+                remoteSlotMask = remoteSlotMask and (1 shl port).inv()
+                remoteSlotRevision.intValue++
+            }
+        }
+    }
 
     /**
      * Player slots the user pinned by hand, descriptor -> port.
@@ -158,6 +196,7 @@ object PadRouter {
      * next reset.
      */
     fun setPin(descriptor: String, port: Int?) {
+        if (port != null && isRemoteSlotReserved(port)) return
         if (port == null) {
             pinned.remove(descriptor)
         } else {
@@ -252,7 +291,7 @@ object PadRouter {
     fun reserveDirectUsbSlot(candidates: List<Pad>): Int? {
         val connected = connectedPads()
         val available = (0 until activeSlotCount()).filter { port ->
-            !hasDirectUsbPad(port) && (port !in syntheticPads.values)
+            !hasDirectUsbPad(port) && !isRemoteSlotReserved(port) && (port !in syntheticPads.values)
         }
         val port = available.firstOrNull { port ->
             val assigned = slots[port]
@@ -272,7 +311,9 @@ object PadRouter {
     }
 
     fun defaultSyntheticPort(): Int =
-        if (allToPlayer1) 0 else (0 until activeSlotCount()).firstOrNull { !hasDirectUsbPad(it) } ?: 0
+        if (allToPlayer1) 0 else (0 until activeSlotCount()).firstOrNull {
+            !hasDirectUsbPad(it) && !isRemoteSlotReserved(it)
+        } ?: 0
 
     /**
      * The controller that should answer for [port] when nothing has claimed it yet.
@@ -289,6 +330,7 @@ object PadRouter {
      */
     fun fallbackDeviceIdForPort(port: Int): Int {
         if (port !in slots.indices) return -1
+        if (isRemoteSlotReserved(port)) return -1
         if (allToPlayer1) return if (port == 0) connectedPads().firstOrNull()?.deviceId ?: -1 else -1
         val pins = pins()
         val free = connectedPads().filter { pins[it.descriptor] == null }
@@ -306,6 +348,7 @@ object PadRouter {
      * [primary]'s, and none for a pin Multitap does not arm.
      */
     fun otherDevicesForPort(port: Int, primary: Int): IntArray {
+        if (isRemoteSlotReserved(port)) return IntArray(0)
         if (allToPlayer1 && port != 0) return IntArray(0)
         if (!allToPlayer1 && (pinned.isEmpty() || port !in 0 until activeSlotCount())) return IntArray(0)
         val primaryDescriptor = if (primary >= 0) descriptorOf(primary) else null
@@ -323,6 +366,11 @@ object PadRouter {
     fun reset() {
         for (i in slots.indices) slots[i] = -1
         pad2Enabled = false
+        synchronized(remoteSlotLock) {
+            remoteSlotTokens.fill(0)
+            remoteSlotMask = 0
+            remoteSlotRevision.intValue++
+        }
     }
 
     /** Release the slot a now-departed device held, so a re-enumerated controller re-claims from the
@@ -356,6 +404,7 @@ object PadRouter {
      *  Lets per-slot PS2 rumble buzz the right pad. */
     fun deviceIdForPort(port: Int): Int {
         if (port !in slots.indices) return -1
+        if (isRemoteSlotReserved(port)) return -1
 
         // Everything on player 1: the controller that pressed something last answers for it.
         if (allToPlayer1) {
@@ -448,7 +497,7 @@ object PadRouter {
         val descriptor = dev?.descriptor
         if (descriptor != null) {
             pinned[descriptor]?.let { port ->
-                if (port < maxSlots) {
+                if (port < maxSlots && !isRemoteSlotReserved(port)) {
                     slots[port] = deviceId
                     if (port == 1 && !pad2Enabled) { pad2Enabled = true; onPlayer2Joined?.invoke() }
                     return port
@@ -458,7 +507,7 @@ object PadRouter {
         for (i in 0 until maxSlots) {
             // A pinned slot belongs to its controller even while that controller is away;
             // handing it to the next pad to press a button is what the pin exists to prevent.
-            if (pinned.containsValue(i) || hasDirectUsbPad(i)) continue
+            if (pinned.containsValue(i) || hasDirectUsbPad(i) || isRemoteSlotReserved(i)) continue
             if (slots[i] == -1) {
                 slots[i] = deviceId
                 if (i == 1 && !pad2Enabled) { pad2Enabled = true; onPlayer2Joined?.invoke() }
