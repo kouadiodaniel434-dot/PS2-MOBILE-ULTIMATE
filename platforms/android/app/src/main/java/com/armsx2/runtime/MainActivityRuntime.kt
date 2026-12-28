@@ -3059,24 +3059,17 @@ open class MainActivityRuntime : ComponentActivity() {
         com.armsx2.ui.touch.TouchControls.outputs.set(owner, port, p_keycode, p_action == KeyEventType.KeyDown, range)
     }
 
-    /** Apply the user's Emulation Screen Orientation choice, resolved per-game (∘ global).
-     *  0=Use Device Setting, 1=Landscape, 2=Portrait, 3=Auto-Rotate. SENSOR_* variants let
-     *  the device still flip 180° within the locked axis. Called on launch, on change, at
-     *  game boot (applyRendererPrefs) and on exit-to-library — emulationOwnsOrientation decides
-     *  the tier: emulation gets the renderer rotation, the library/menus get the launcher one. */
+    /** Keep the library and its menus in landscape; preserve per-game orientation during emulation. */
     fun applyEmulationOrientation() {
-        // Emulation (game OR BIOS) uses the renderer rotation, resolved per-game when there is a
-        // game and global otherwise; the launcher/library uses its own app-level rotation
-        // (AetherSX2-style split). Both share the 0/1/2/3 mapping below.
-        val orientation = if (emulationOwnsOrientation)
-            com.armsx2.config.ConfigStore.resolveForGame(currentGame.value?.settingsKey).output.orientation
-        else
-            com.armsx2.ui.theme.LauncherOrientationPreferences.mode.value
-        val requested = when (orientation) {
-            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            3 -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val requested = if (emulationOwnsOrientation) {
+            when (com.armsx2.config.ConfigStore.resolveForGame(currentGame.value?.settingsKey).output.orientation) {
+                1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                3 -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         // ★ Only ASSIGN when it actually changes. Writing requestedOrientation makes Android
         // re-evaluate orientation even when the value is identical, and with the default
@@ -3186,7 +3179,6 @@ open class MainActivityRuntime : ComponentActivity() {
         com.armsx2.ui.QuickMenuSide.load()
         com.armsx2.ui.theme.ToolbarPositionPreferences.load()
         com.armsx2.ui.theme.LibraryChromePreferences.load()
-        com.armsx2.ui.theme.LauncherOrientationPreferences.load()
         com.armsx2.ui.theme.LibraryBackgroundColorPreferences.load()
         com.armsx2.LibraryMusic.load()
         com.armsx2.PauseMusic.load()

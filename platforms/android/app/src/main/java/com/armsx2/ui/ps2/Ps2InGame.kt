@@ -486,15 +486,19 @@ private fun ps2SaveSlotsNode(c: Ps2Controller, vm: EmulationMenuViewModel, save:
 private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
     val context = LocalContext.current
     val status by RemotePlayHost.status
+    val playerCount by RemotePlayHost.playerCount
+    LaunchedEffect(context) {
+        RemotePlayHost.setPlayerCount(com.armsx2.remoteplay.RemotePlayPrefs.hostPlayerCount(context))
+    }
     val localNetwork = com.armsx2.remoteplay.rememberLocalNetworkAccess()
     val title = str("remoteplay.title")
-    val explain = str("remoteplay.host.explain")
+    val explain = str("remoteplay.host.explain.assigned")
     val wifi = str("remoteplay.host.wifi")
     val invite = str("remoteplay.host.invite")
     val waiting = str("remoteplay.host.waiting")
     val address = str("remoteplay.host.address")
     val connecting = str("remoteplay.host.connecting")
-    val playing = str("remoteplay.host.playing")
+    val playing = str("remoteplay.host.playing.assigned")
     val stop = str("remoteplay.host.stop")
     val lobbyCode = str("remoteplay.invite.lobbyCode")
     val lobbyWaiting = str("remoteplay.invite.lobbyWaiting")
@@ -506,9 +510,25 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
     val step2 = str("remoteplay.invite.step2")
     val badReply = str("remoteplay.invite.badReply")
     val cancel = str("remoteplay.invite.cancel")
-    val requestTitle = str("remoteplay.request.title")
+    val requestTitle = str("remoteplay.request.title.assign")
+    val tvRequestTitle = str("remoteplay.request.title.tv")
     val accept = str("remoteplay.request.accept")
     val decline = str("remoteplay.request.decline")
+    val playerCountTitle = str("remoteplay.host.playerCount")
+    val playerCountOption = str("remoteplay.host.playerCount.option")
+    val slotBusy = str("remoteplay.request.slotBusy")
+    val tvPlaying = str("remoteplay.host.tvPlaying")
+    fun playerCountNode() = Ps2Node.Folder(
+        "rp.host.playerCount",
+        playerCountTitle,
+        live = true,
+        options = (2..4).map { count ->
+            Ps2Option("${if (count == playerCount) "✓ " else ""}${playerCountOption.format(count)}") {
+                com.armsx2.remoteplay.RemotePlayPrefs.setHostPlayerCount(context, count)
+                RemotePlayHost.setPlayerCount(count)
+            }
+        },
+    ) { emptyList() }
     // Someone asking to join: the console's dialog asks the host, once nothing else is being asked
     // (it never takes another question's place); it goes when the request does, so Accept never
     // answers a viewer who has given up.
@@ -522,10 +542,29 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
         }
         kotlinx.coroutines.delay(700)
         while (c.dialog != null) kotlinx.coroutines.delay(100)
+        val availablePlayers = if (asking.isTv) emptyList() else (2..4).filter { RemotePlayHost.canAssignPlayer(it) }
+        val players = availablePlayers
+            .map { player ->
+                Ps2Option("${if (asking.playerNumber == player) "✓ " else ""}P$player") {
+                    RemotePlayHost.selectPlayer(player)
+                    c.dialog = null
+                }
+            }
+        val canAccept = RemotePlayHost.canAccept()
+        val selectedPlayerIndex = availablePlayers.indexOf(asking.playerNumber).coerceAtLeast(0)
+        val actions = if (asking.isTv) {
+            (if (canAccept) listOf(Ps2Option(accept) { RemotePlayHost.accept() }) else emptyList()) +
+                listOf(Ps2Option(decline) { RemotePlayHost.decline() })
+        } else {
+            players +
+                (if (canAccept) listOf(Ps2Option(accept) { RemotePlayHost.accept() }) else emptyList()) +
+                listOf(Ps2Option(decline) { RemotePlayHost.decline() })
+        }
         val d = Ps2Controller.Dialog(
-            requestTitle.format(asking.viewer),
-            listOf(Ps2Option(accept) { RemotePlayHost.accept() }, Ps2Option(decline) { RemotePlayHost.decline() }),
-            focus = 1,
+            (if (asking.isTv) tvRequestTitle else requestTitle).format(asking.viewer) +
+                if (canAccept || asking.isTv) "" else "\n" + slotBusy,
+            actions,
+            focus = if (asking.isTv || players.isEmpty()) 0 else selectedPlayerIndex + if (canAccept) 1 else 0,
             onDismiss = { RemotePlayHost.decline() },
         )
         request[0] = d
@@ -537,17 +576,20 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
         buildList {
             when (val s = RemotePlayHost.status.value) {
                 RemotePlayHost.Status.Off -> {
+                    add(playerCountNode())
                     add(Ps2Node.Line("rp.host.explain", explain, Ps2LineStyle.DIM))
                     add(Ps2Node.Action("rp.host.wifi", wifi) { hostWifi() })
                     add(Ps2Node.Action("rp.host.invite", invite) { hostInvite() })
                 }
                 is RemotePlayHost.Status.Waiting -> {
+                    add(playerCountNode())
                     add(Ps2Node.Line("rp.host.waiting", waiting, Ps2LineStyle.BODY))
                     s.address?.let { add(Ps2Node.Line("rp.host.address", address.format(it), Ps2LineStyle.DIM)) }
                     add(Ps2Node.Action("rp.host.invite", invite) { hostInvite() })
                     add(Ps2Node.Action("rp.host.stop", stop) { RemotePlayHost.stop() })
                 }
                 is RemotePlayHost.Status.Inviting -> {
+                    add(playerCountNode())
                     val lobby = s.lobbyCode
                     when {
                         lobby != null -> {
@@ -577,14 +619,21 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
                     add(Ps2Node.Action("rp.host.stop", stop) { RemotePlayHost.stop() })
                 }
                 is RemotePlayHost.Status.Asking -> {
-                    add(Ps2Node.Action("rp.host.accept", accept, sub = s.viewer) { RemotePlayHost.accept() })
+                    if (RemotePlayHost.canAccept()) {
+                        add(Ps2Node.Action("rp.host.accept", accept, sub = s.viewer) { RemotePlayHost.accept() })
+                    } else {
+                        add(Ps2Node.Line("rp.host.slotBusy", slotBusy, Ps2LineStyle.DIM))
+                    }
                     add(Ps2Node.Action("rp.host.decline", decline) { RemotePlayHost.decline() })
                 }
                 is RemotePlayHost.Status.Playing -> {
-                    add(Ps2Node.Line("rp.host.playing", playing.format(s.viewer), Ps2LineStyle.BODY))
+                    val detail = s.playerNumber?.let { playing.format(s.viewer, it) }
+                        ?: tvPlaying.format(s.viewer)
+                    add(Ps2Node.Line("rp.host.playing", detail, Ps2LineStyle.BODY))
                     add(Ps2Node.Action("rp.host.stop", stop) { RemotePlayHost.stop() })
                 }
                 is RemotePlayHost.Status.Failed -> {
+                    add(playerCountNode())
                     add(Ps2Node.Line("rp.host.failed", s.message, Ps2LineStyle.BODY))
                     add(Ps2Node.Action("rp.host.wifi", wifi) { hostWifi() })
                     add(Ps2Node.Action("rp.host.invite", invite) { hostInvite() })

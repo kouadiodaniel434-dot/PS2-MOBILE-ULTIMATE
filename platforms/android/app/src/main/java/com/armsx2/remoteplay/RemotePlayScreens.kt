@@ -70,7 +70,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 
 /**
- * Remote play from the library: join a friend as player 2, on the same Wi-Fi or with the invite
+ * Remote play from the library: join a friend as a controller, on the same Wi-Fi or with the invite
  * code they sent. Hosting is in the in-game menu (Friends), since only a running game can be hosted.
  */
 @Composable
@@ -405,6 +405,11 @@ internal fun remotePlayAddress(text: String): Pair<String, Int?>? {
 fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val status by RemotePlayHost.status
+    val playerCount by RemotePlayHost.playerCount
+    val localPin by RemotePlayHost.localPin
+    LaunchedEffect(context) {
+        RemotePlayHost.setPlayerCount(RemotePlayPrefs.hostPlayerCount(context))
+    }
     // Android 17: hosting on the same Wi-Fi needs the local network permission. Online works
     // without it, so an invite asks too (for the router port and a friend in the same house) but
     // goes ahead either way.
@@ -416,14 +421,19 @@ fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
     }
     val invite = { localNetwork { RemotePlayHost.createInvite(context) } }
     val stop = { RemotePlayHost.stop() }
+    val selectPlayerCount: (Int) -> Unit = { count ->
+        RemotePlayPrefs.setHostPlayerCount(context, count)
+        RemotePlayHost.setPlayerCount(count)
+    }
 
     GlassPanel(modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle(str("remoteplay.title"))
             when (val current = status) {
                 RemotePlayHost.Status.Off -> {
+                    PlayerCountPicker(playerCount, selectPlayerCount)
                     Text(
-                        str("remoteplay.host.explain"),
+                        str("remoteplay.host.explain.assigned"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -440,7 +450,20 @@ fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
                 }
 
                 is RemotePlayHost.Status.Waiting -> {
+                    PlayerCountPicker(playerCount, selectPlayerCount)
                     Busy(str("remoteplay.host.waiting"))
+                    localPin?.let {
+                        Text(
+                            str("remoteplay.host.localPin").format(it),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            str("remoteplay.host.localPin.desc"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     current.address?.let {
                         Text(
                             str("remoteplay.host.address").format(it),
@@ -458,6 +481,7 @@ fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
                 }
 
                 is RemotePlayHost.Status.Inviting -> {
+                    PlayerCountPicker(playerCount, selectPlayerCount)
                     val lobbyCode = current.lobbyCode
                     if (lobbyCode != null) LobbyInvitePanel(lobbyCode, stop) else InvitePanel(current.code, stop)
                 }
@@ -467,14 +491,20 @@ fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
                     StopButton(stop)
                 }
 
-                is RemotePlayHost.Status.Asking -> AskPanel(current.viewer)
+                is RemotePlayHost.Status.Asking -> AskPanel(current.viewer, current.playerNumber, current.isTv)
 
                 is RemotePlayHost.Status.Playing -> {
-                    Text(str("remoteplay.host.playing").format(current.viewer), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        current.playerNumber?.let {
+                            str("remoteplay.host.playing.assigned").format(current.viewer, it)
+                        } ?: str("remoteplay.host.tvPlaying").format(current.viewer),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     StopButton(stop)
                 }
 
                 is RemotePlayHost.Status.Failed -> {
+                    PlayerCountPicker(playerCount, selectPlayerCount)
                     ErrorText(current.message)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -488,6 +518,33 @@ fun RemotePlayHostPanel(modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCountPicker(count: Int, onSelect: (Int) -> Unit) {
+    val multitapEnabled = com.armsx2.input.ControllerMappings.multitapEnabled()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(str("remoteplay.host.playerCount"), style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (players in 2..4) {
+                val choose = { onSelect(players) }
+                if (players == count) {
+                    Button(
+                        onClick = choose,
+                        modifier = Modifier.controllerFocusable("remoteplay.host.playerCount.$players", onConfirm = choose),
+                    ) { Text(str("remoteplay.host.playerCount.option").format(players)) }
+                } else {
+                    OutlinedButton(
+                        onClick = choose,
+                        modifier = Modifier.controllerFocusable("remoteplay.host.playerCount.$players", onConfirm = choose),
+                    ) { Text(str("remoteplay.host.playerCount.option").format(players)) }
+                }
+            }
+        }
+        if (count > 2 && !multitapEnabled) {
+            Text(str("remoteplay.request.multitap"), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -632,26 +689,62 @@ private fun StopButton(stop: () -> Unit, label: String = str("remoteplay.host.st
 
 /** A friend is connected and waits to be let in: the host accepts or declines them. */
 @Composable
-private fun AskPanel(viewer: String) {
+private fun AskPanel(viewer: String, playerNumber: Int, isTv: Boolean) {
     // The menu may have opened by itself over the game, so the buttons wait a moment before they
     // take a press: one still coming from play must not answer for the host.
-    var armed by remember(viewer) { mutableStateOf(false) }
-    LaunchedEffect(viewer) {
+    var armed by remember(viewer, isTv) { mutableStateOf(false) }
+    LaunchedEffect(viewer, isTv) {
         delay(700)
         armed = true
     }
     val accept = { if (armed) RemotePlayHost.accept() }
     val decline = { if (armed) RemotePlayHost.decline() }
+    val playerCount by RemotePlayHost.playerCount
+    val multitapEnabled = com.armsx2.input.ControllerMappings.multitapEnabled()
+    val hasBusyPlayerSlot = !isTv && (2..playerCount).any { player ->
+        (player == 2 || multitapEnabled) && !RemotePlayHost.canAssignPlayer(player)
+    }
 
     Text(
-        str("remoteplay.request.title").format(viewer),
+        str(if (isTv) "remoteplay.request.title.tv" else "remoteplay.request.title.assign").format(viewer),
         style = MaterialTheme.typography.bodyMedium,
         fontWeight = FontWeight.SemiBold,
     )
+    if (!isTv) {
+        Text(str("remoteplay.request.player"), style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (player in 2..4) {
+                val choose: () -> Unit = {
+                    RemotePlayHost.selectPlayer(player)
+                    Unit
+                }
+                val enabled = armed && RemotePlayHost.canAssignPlayer(player)
+                if (player == playerNumber) {
+                    Button(
+                        onClick = choose,
+                        enabled = enabled,
+                        modifier = Modifier.controllerFocusable("remoteplay.request.player.$player", onConfirm = choose),
+                    ) { Text("P$player") }
+                } else {
+                    OutlinedButton(
+                        onClick = choose,
+                        enabled = enabled,
+                        modifier = Modifier.controllerFocusable("remoteplay.request.player.$player", onConfirm = choose),
+                    ) { Text("P$player") }
+                }
+            }
+        }
+    }
+    if (hasBusyPlayerSlot) {
+        Text(str("remoteplay.request.slotBusy"), style = MaterialTheme.typography.bodySmall)
+    }
+    if (!isTv && playerCount > 2 && !multitapEnabled) {
+        Text(str("remoteplay.request.multitap"), style = MaterialTheme.typography.bodySmall)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = accept,
-            enabled = armed,
+            enabled = armed && RemotePlayHost.canAccept(),
             modifier = Modifier.controllerFocusable("remoteplay.request.accept", onConfirm = accept),
         ) { Text(str("remoteplay.request.accept")) }
         OutlinedButton(
@@ -687,7 +780,7 @@ internal fun clipboardText(context: Context): String? {
 }
 
 /**
- * "<name> joined as player 2" or "<name> left", at the top of the screen over the game, for the host:
+ * "<name> joined as player N" or "<name> left", at the top of the screen over the game, for the host:
  * they are playing, with the in-game menu's hosting status out of sight. At the Activity root next to
  * the Discord friend banner, and the same shape. Gone again by itself.
  */
@@ -725,7 +818,11 @@ fun RemotePlayNoticeBanner() {
             shadowElevation = 14.dp,
         ) {
             Text(
-                str(if (shown.joined) "remoteplay.notice.joined" else "remoteplay.notice.left").format(shown.name),
+                if (shown.joined) {
+                    str("remoteplay.notice.joined.assigned").format(shown.name, shown.playerNumber)
+                } else {
+                    str("remoteplay.notice.left").format(shown.name)
+                },
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,

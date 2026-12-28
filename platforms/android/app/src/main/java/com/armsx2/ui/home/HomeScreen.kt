@@ -437,9 +437,15 @@ fun HomeScreen(
                     }.filter { it.games.isNotEmpty() }
                 },
             )
-            // Asked at each press, so Up and Down go by the columns the grid was last laid out with.
-            LaunchedEffect(state.layout, perShelf) {
-                HomeInputController.setGamesPerRow { library.gamesPerRow(gridState.layoutInfo.maxSpan) }
+            // Asked at each press, so Up and Down go by the current layout's row width.
+            LaunchedEffect(state.layout, state.query, state.visibleGames.size, perShelf) {
+                HomeInputController.setGamesPerRow {
+                    if (state.layout == LibraryLayout.Dashboard && state.query.isBlank()) {
+                        state.visibleGames.size.coerceAtLeast(1)
+                    } else {
+                        library.gamesPerRow(gridState.layoutInfo.maxSpan)
+                    }
+                }
             }
             // The cover the pad is on, or none under touch: the index is 0 from the start, so the
             // first cover wore the highlight whether or not a controller was ever used.
@@ -451,8 +457,9 @@ fun HomeScreen(
             } else -1
             // Camera-follow: keep the game the pad is on in sight. The view moves only when the game is
             // not wholly shown, so paging through a visible screenful doesn't jitter.
-            LaunchedEffect(gridSelected, state.visibleGames.size, state.layout) {
+            LaunchedEffect(gridSelected, state.visibleGames.size, state.layout, state.query) {
                 if (gridSelected < 0 || state.visibleGames.isEmpty()) return@LaunchedEffect
+                if (state.layout == LibraryLayout.Dashboard && state.query.isBlank()) return@LaunchedEffect
                 // Don't follow (and thus don't scroll away from the top) until the user
                 // has actually navigated — otherwise a cold open snaps the grid to the
                 // initially-selected cover and hides the toolbar/search/recents header.
@@ -537,6 +544,7 @@ fun HomeScreen(
                         )
                         RoundAction(
                             when (state.layout) {
+                                LibraryLayout.Dashboard -> "⌂"
                                 LibraryLayout.Grid -> "☷"
                                 LibraryLayout.List -> "▦"
                                 LibraryLayout.Shelf -> "▤"
@@ -645,6 +653,16 @@ fun HomeScreen(
                     when (above) {
                         LibraryItem.Toolbar -> item(span = { GridItemSpan(maxLineSpan) }) { libraryToolbar(false) }
                         LibraryItem.Search -> item(span = { GridItemSpan(maxLineSpan) }) { librarySearch(Modifier.fillMaxWidth()) }
+                        LibraryItem.Dashboard -> item(span = { GridItemSpan(maxLineSpan) }, key = "console-dashboard") {
+                            DashboardHero(
+                                games = state.visibleGames,
+                                selectedIndex = state.selectedIndex,
+                                onSelect = viewModel::setSelection,
+                                onLaunch = viewModel::launch,
+                                onDetails = { menuGame = it },
+                                modifier = Modifier.pastGridPadding(),
+                            )
+                        }
                         // A pill that opens a PadModal, NOT a DropdownMenu: a dropdown is its own focused
                         // window and swallows pad keys, which is exactly why the overflow menu beside it
                         // was already rebuilt the same way.
@@ -886,6 +904,9 @@ fun HomeScreen(
                         }
                         emptyLibrary(reason)
                     }
+                } else if (state.layout == LibraryLayout.Dashboard && state.query.isBlank()) {
+                    // DashboardHero is the library's game selector; don't append a duplicate
+                    // vertical grid beneath its horizontal rail.
                 } else if (state.layout == LibraryLayout.Shelf) {
                     // Fill each plank: chunk by how many covers fit the shelf width.
                     val shelfRows = state.visibleGames.chunked(perShelf)
@@ -1330,6 +1351,128 @@ fun HomeScreen(
                 manageCategory = null
             },
         )
+    }
+}
+
+@Composable
+private fun DashboardHero(
+    games: List<GameInfo>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onLaunch: (GameInfo) -> Unit,
+    onDetails: (GameInfo) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val featured = games.getOrNull(selectedIndex) ?: return
+    Column(modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.36f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.19f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            ),
+                        ),
+                    )
+                    .heightIn(min = 210.dp)
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "PS2 MOBILE ULTIMATE",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        featured.displayTitle(EnglishTitles.enabled.value),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        featured.serial?.takeIf { it.isNotBlank() } ?: featured.platform.name,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = { onLaunch(featured) }) {
+                        Text("▶  ${str("action.play")}")
+                    }
+                }
+                Spacer(Modifier.width(20.dp))
+                GameCover(
+                    featured,
+                    modifier = Modifier.width(124.dp).aspectRatio(0.7f),
+                    cornerRadius = 12.dp,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(str("games.section.allGames"))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                games.size.toString(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        val railState = rememberLazyListState()
+        LaunchedEffect(selectedIndex, games.size) {
+            if (selectedIndex in games.indices) railState.animateScrollToItem(selectedIndex)
+        }
+        LazyRow(state = railState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            itemsIndexed(games, key = { _, game -> "dashboard_${game.uri}" }) { index, game ->
+                Column(
+                    modifier = Modifier
+                        .width(92.dp)
+                        .combinedClickable(
+                            onClick = { onSelect(index) },
+                            onLongClick = { onDetails(game) },
+                        ),
+                ) {
+                    GameCover(
+                        game,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.7f)
+                            .then(
+                                if (index == selectedIndex) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        cornerRadius = 8.dp,
+                    )
+                    Text(
+                        game.displayTitle(EnglishTitles.enabled.value),
+                        modifier = Modifier.padding(top = 5.dp, start = 2.dp, end = 2.dp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2325,7 +2468,8 @@ object HomeInputController {
     private var gamesPerRow: () -> Int = { 1 }
     val scrollVelocity = mutableFloatStateOf(0f)
 
-    // Three vertical zones stacked above the cover grid. The grid itself is
+    // The toolbar, search, and Recently Played are selector zones around the game row. The
+    // dashboard's horizontal rail uses the same selected-game index as the grid views. The row is
     // data-driven (owner.selectedIndex); the Recently-Played row and the top toolbar
     // (refresh / sort / layout / 2D-3D / background + the leading menu button) sit
     // above it and can't share that index space, so each is its own zone. From the
@@ -2557,8 +2701,8 @@ object HomeInputController {
         return true
     }
 
-    /** Cycle the library layout Grid → List → Shelf (bound to R1). Gives the
-     *  controller direct access to all three view modes without needing to reach
+    /** Cycle the library layout Dashboard → Grid → List → Shelf (bound to R1). Gives the
+     *  controller direct access to all four view modes without needing to reach
      *  the touch-only toolbar toggle. */
     fun cycleLayout(): Boolean {
         val viewModel = owner ?: return false

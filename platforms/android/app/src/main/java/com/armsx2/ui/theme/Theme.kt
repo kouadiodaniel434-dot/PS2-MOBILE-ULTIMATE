@@ -288,24 +288,6 @@ object LibraryBackgroundColorPreferences {
     }
 }
 
-/** Rotation for the launcher/library UI only, kept separate from the per-game renderer rotation
- *  (Settings.orientation) — AetherSX2-style split. Values match the renderer's 0/1/2/3 -> ActivityInfo
- *  mapping in MainActivityRuntime.applyEmulationOrientation: 0=Device(default), 1=Landscape, 2=Portrait,
- *  3=Auto-Rotate. Uses its own pref key (NOT the legacy "ui.orientation" migration key). */
-object LauncherOrientationPreferences {
-    private const val Key = "ui.launcherOrientation"
-
-    val mode = mutableStateOf(0)  // 0 = Device (system default) — preserves prior behavior
-
-    fun load() { mode.value = MainActivityRuntime.prefs.getInt(Key, 0).coerceIn(0, 3) }
-
-    fun set(value: Int) {
-        val v = value.coerceIn(0, 3)
-        mode.value = v
-        MainActivityRuntime.prefs.edit { putInt(Key, v) }
-    }
-}
-
 private val NightScheme = darkColorScheme(
     primary = ArmsBlueBright,
     onPrimary = Color(0xFF07101F),
