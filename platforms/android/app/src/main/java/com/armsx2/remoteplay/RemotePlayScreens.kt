@@ -714,7 +714,10 @@ private fun AskPanel(viewer: String, playerNumber: Int, isTv: Boolean) {
         Text(str("remoteplay.request.player"), style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (player in 2..4) {
-                val choose = { RemotePlayHost.selectPlayer(player) }
+                val choose: () -> Unit = {
+                    RemotePlayHost.selectPlayer(player)
+                    Unit
+                }
                 val enabled = armed && RemotePlayHost.canAssignPlayer(player)
                 if (player == playerNumber) {
                     Button(

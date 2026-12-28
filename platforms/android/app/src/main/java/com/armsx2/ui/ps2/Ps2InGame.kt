@@ -517,14 +517,18 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
     val playerCountTitle = str("remoteplay.host.playerCount")
     val playerCountOption = str("remoteplay.host.playerCount.option")
     val slotBusy = str("remoteplay.request.slotBusy")
-    fun playerCountNode() = Ps2Node.Folder("rp.host.playerCount", playerCountTitle, live = true) {
-        (2..4).map { count ->
+    val tvPlaying = str("remoteplay.host.tvPlaying")
+    fun playerCountNode() = Ps2Node.Folder(
+        "rp.host.playerCount",
+        playerCountTitle,
+        live = true,
+        options = (2..4).map { count ->
             Ps2Option("${if (count == playerCount) "✓ " else ""}${playerCountOption.format(count)}") {
                 com.armsx2.remoteplay.RemotePlayPrefs.setHostPlayerCount(context, count)
                 RemotePlayHost.setPlayerCount(count)
             }
-        }
-    }
+        },
+    ) { emptyList() }
     // Someone asking to join: the console's dialog asks the host, once nothing else is being asked
     // (it never takes another question's place); it goes when the request does, so Accept never
     // answers a viewer who has given up.
@@ -558,7 +562,7 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
         }
         val d = Ps2Controller.Dialog(
             (if (asking.isTv) tvRequestTitle else requestTitle).format(asking.viewer) +
-                if (canAccept || asking.isTv) "" else "\n" + str("remoteplay.request.slotBusy"),
+                if (canAccept || asking.isTv) "" else "\n" + slotBusy,
             actions,
             focus = if (asking.isTv || players.isEmpty()) 0 else selectedPlayerIndex + if (canAccept) 1 else 0,
             onDismiss = { RemotePlayHost.decline() },
@@ -624,7 +628,7 @@ private fun ps2HostingNode(c: Ps2Controller): Ps2Node.Folder {
                 }
                 is RemotePlayHost.Status.Playing -> {
                     val detail = s.playerNumber?.let { playing.format(s.viewer, it) }
-                        ?: str("remoteplay.host.tvPlaying").format(s.viewer)
+                        ?: tvPlaying.format(s.viewer)
                     add(Ps2Node.Line("rp.host.playing", detail, Ps2LineStyle.BODY))
                     add(Ps2Node.Action("rp.host.stop", stop) { RemotePlayHost.stop() })
                 }

@@ -478,9 +478,10 @@ class RemotePlayViewerActivity : ComponentActivity() {
                             val pinLayer = "remoteplay-local-pin"
                             val pinFocusRequester = remember { FocusRequester() }
                             val keyboardController = LocalSoftwareKeyboardController.current
-                            val focusPin = {
+                            val focusPin: () -> Unit = {
                                 pinFocusRequester.requestFocus()
                                 keyboardController?.show()
+                                Unit
                             }
                             val submitPin = {
                                 val wifiMode = mode as? ViewerMode.Wifi
@@ -597,6 +598,7 @@ class RemotePlayViewerActivity : ComponentActivity() {
             rumbleDevice = { lastPadDevice },
             onInterrupted = { interrupted.value = it },
             onHostPaused = { hostPaused.value = it },
+            onPlayerNumber = { playerNumber.value = it },
             onReply = { code -> reply.value = code },
             onPlaying = { if (controllerOnly) controllerReady() },
             onConnected = {
@@ -1176,6 +1178,7 @@ internal class ViewerSession(
     private val rumbleDevice: () -> Int,
     private val onInterrupted: (Boolean) -> Unit,
     private val onHostPaused: (Boolean) -> Unit,
+    private val onPlayerNumber: (Int) -> Unit,
     private val onReply: (String) -> Unit,
     private val onPlaying: () -> Unit,
     private val onConnected: () -> Unit,
@@ -1352,11 +1355,11 @@ internal class ViewerSession(
 
     private fun onRumble(rumble: RemotePlayProtocol.Rumble) {
         if (ended || !foreground) return
-        playerNumber.value = rumble.playerNumber
         // The channel is unordered: an older packet must not undo a newer one.
         if (rumbleHeard && rumble.seq - rumbleSeq <= 0) return
         rumbleHeard = true
         rumbleSeq = rumble.seq
+        onPlayerNumber(rumble.playerNumber)
         onPlaying()
         if (rumble.paused != hostPaused) {
             hostPaused = rumble.paused
