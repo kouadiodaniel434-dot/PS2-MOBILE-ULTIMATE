@@ -26,6 +26,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,28 +35,34 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -68,6 +75,11 @@ import com.armsx2.i18n.I18n
 import com.armsx2.i18n.str
 import com.armsx2.input.AxisMapping
 import com.armsx2.input.AxisResolver
+import com.armsx2.ui.common.PadModal
+import com.armsx2.ui.common.PadModalHost
+import com.armsx2.ui.common.PadModals
+import com.armsx2.ui.settings.SettingsControllerNav
+import com.armsx2.ui.settings.controllerFocusable
 import com.armsx2.ui.common.detachedFromParent
 import com.armsx2.ui.touch.RemotePlayTouchControls
 import com.armsx2.ui.touch.clearRemotePlayPadSink
@@ -463,11 +475,49 @@ class RemotePlayViewerActivity : ComponentActivity() {
                         }
 
                         if (pinPromptVisible.value) {
-                            AlertDialog(
-                                onDismissRequest = { finish() },
-                                title = { Text(str("remoteplay.join.pin.title")) },
-                                text = {
-                                    Column {
+                            val pinLayer = "remoteplay-local-pin"
+                            val pinFocusRequester = remember { FocusRequester() }
+                            val keyboardController = LocalSoftwareKeyboardController.current
+                            val focusPin = {
+                                pinFocusRequester.requestFocus()
+                                keyboardController?.show()
+                            }
+                            val submitPin = {
+                                val wifiMode = mode as? ViewerMode.Wifi
+                                val pin = RemotePlayProtocol.normalizeLocalPin(localPinEntry.value)
+                                if (wifiMode != null && pin != null) {
+                                    pinPromptVisible.value = false
+                                    status.value = I18n.get("remoteplay.viewer.connecting")
+                                        .format(intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { wifiMode.host })
+                                    startViewerSession(wifiMode.copy(pin = pin))
+                                }
+                            }
+                            PadModal(
+                                key = pinLayer,
+                                onDismiss = { finish() },
+                                initialFocusId = "$pinLayer.pin",
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .padding(24.dp)
+                                        .widthIn(max = 420.dp),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    ),
+                                    tonalElevation = 6.dp,
+                                ) {
+                                    Column(
+                                        Modifier.padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            str("remoteplay.join.pin.title"),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                         Text(str("remoteplay.join.pin.desc"))
                                         OutlinedTextField(
                                             value = localPinEntry.value,
@@ -477,27 +527,40 @@ class RemotePlayViewerActivity : ComponentActivity() {
                                             label = { Text(str("remoteplay.join.pin.title")) },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                             singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(pinFocusRequester)
+                                                .controllerFocusable(
+                                                    controllerId = "$pinLayer.pin",
+                                                    onConfirm = focusPin,
+                                                ),
                                         )
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { finish() },
+                                                modifier = Modifier.controllerFocusable(
+                                                    controllerId = "$pinLayer.cancel",
+                                                    onConfirm = { finish() },
+                                                ),
+                                            ) { Text(str("remoteplay.join.cancel")) }
+                                            Button(
+                                                enabled = RemotePlayProtocol.normalizeLocalPin(localPinEntry.value) != null,
+                                                onClick = { submitPin() },
+                                                modifier = Modifier.controllerFocusable(
+                                                    controllerId = "$pinLayer.connect",
+                                                    onConfirm = { submitPin() },
+                                                ),
+                                            ) { Text(str("remoteplay.join.connect")) }
+                                        }
                                     }
-                                },
-                                confirmButton = {
-                                    Button(
-                                        enabled = RemotePlayProtocol.normalizeLocalPin(localPinEntry.value) != null,
-                                        onClick = {
-                                            val wifiMode = mode as? ViewerMode.Wifi ?: return@Button
-                                            val pin = RemotePlayProtocol.normalizeLocalPin(localPinEntry.value) ?: return@Button
-                                            pinPromptVisible.value = false
-                                            status.value = I18n.get("remoteplay.viewer.connecting")
-                                                .format(intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { wifiMode.host })
-                                            startViewerSession(wifiMode.copy(pin = pin))
-                                        },
-                                    ) { Text(str("remoteplay.join.connect")) }
-                                },
-                                dismissButton = {
-                                    OutlinedButton(onClick = { finish() }) { Text(str("remoteplay.join.cancel")) }
-                                },
-                            )
+                                }
+                            }
                         }
+
+                        PadModalHost()
                     }
                 }
             }
@@ -811,6 +874,74 @@ class RemotePlayViewerActivity : ComponentActivity() {
     private var sonyKeyInFlight: KeyEvent? = null
     private var sonyMotionInFlight: MotionEvent? = null
 
+    private var modalAxisX = 0
+    private var modalAxisY = 0
+
+    private fun dispatchPadModalKey(event: KeyEvent): Boolean {
+        if (!PadModals.visible) return false
+        val fromPad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
+            event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+            event.isFromSource(InputDevice.SOURCE_DPAD)
+        if (!fromPad && event.keyCode != KeyEvent.KEYCODE_BACK) return false
+
+        val nav = SettingsControllerNav
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (event.action == KeyEvent.ACTION_DOWN) nav.moveSpatial(0, -1)
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN) nav.moveSpatial(0, 1)
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) nav.moveSpatial(-1, 0)
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) nav.moveSpatial(1, 0)
+            }
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) nav.confirm()
+            }
+            KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_MODE,
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) PadModals.dismissTop()
+            }
+            else -> return fromPad
+        }
+        return true
+    }
+
+    private fun dispatchPadModalMotion(event: MotionEvent): Boolean {
+        if (!PadModals.visible) {
+            modalAxisX = 0
+            modalAxisY = 0
+            return false
+        }
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
+            !event.isFromSource(InputDevice.SOURCE_GAMEPAD) &&
+            !event.isFromSource(InputDevice.SOURCE_DPAD)
+        ) return false
+
+        val (leftX, leftY) = AxisMapping.axes(event.deviceId).leftStick
+        val stickX = event.getAxisValue(leftX)
+        val stickY = event.getAxisValue(leftY)
+        val stickDx = if (abs(stickX) >= 0.2f && abs(stickX) >= abs(stickY)) if (stickX > 0f) 1 else -1 else 0
+        val stickDy = if (abs(stickY) >= 0.2f && abs(stickY) > abs(stickX)) if (stickY > 0f) 1 else -1 else 0
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        val dx = if (abs(hatX) > 0.5f) if (hatX > 0f) 1 else -1 else stickDx
+        val dy = if (abs(hatY) > 0.5f) if (hatY > 0f) 1 else -1 else stickDy
+        if (dx != modalAxisX || dy != modalAxisY) {
+            modalAxisX = dx
+            modalAxisY = dy
+            if (dx != 0 || dy != 0) SettingsControllerNav.moveSpatial(dx, dy)
+        }
+        return true
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event !== sonyKeyInFlight) {
             val fixed = com.armsx2.input.SonyPadLayout.fixKey(event)
@@ -825,6 +956,8 @@ class RemotePlayViewerActivity : ComponentActivity() {
             event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
             event.isFromSource(InputDevice.SOURCE_DPAD)
         if (fromPad && event.deviceId >= 0) lastPadDevice = event.deviceId
+
+        if (dispatchPadModalKey(event)) return true
 
         if (leaveAsked.value) {
             if (event.action == KeyEvent.ACTION_UP) {
@@ -882,6 +1015,7 @@ class RemotePlayViewerActivity : ComponentActivity() {
             }
         }
         if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.deviceId >= 0) lastPadDevice = event.deviceId
+        if (dispatchPadModalMotion(event)) return true
         if (!leaveAsked.value && input.onMotion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
